@@ -1,6 +1,6 @@
 /**
- * Processes an image/croppedDataUrl to exact target dimensions
- * and compresses it dynamically between targetMinKB and targetMaxKB.
+- Processes an image/croppedDataUrl to exact target dimensions
+- and compresses it dynamically between targetMinKB and targetMaxKB.
  */
 export async function processAndCompressImage(
   fileOrDataUrl,
@@ -58,35 +58,77 @@ export async function processAndCompressImage(
 
         ctx.drawImage(img, offsetX, offsetY, renderWidth, renderHeight);
 
-        // 1. Binary Search Loop
-        let minQuality = 0.15;
-        let maxQuality = 0.99;
-        let bestDataUrl = canvas.toDataURL("image/jpeg", 0.95);
-        let bestSizeKB = getBase64SizeInKB(bestDataUrl);
+        // Safe margin (binary 1024 vs decimal 1000 & OS rounding protection)
+        const maxBytes = Math.floor(maxKB * 1024 * 0.96);
+        const getBytes = (dataUrl) => {
+          const base64 = dataUrl.split(",")[1] || dataUrl;
+          const pad = (base64.match(/=+$/) || [""])[0].length;
+          return (base64.length * 3) / 4 - pad;
+        };
 
-        for (let i = 0; i < 7; i++) {
-          const midQuality = (minQuality + maxQuality) / 2;
-          const dataUrl = canvas.toDataURL("image/jpeg", midQuality);
-          const sizeKB = getBase64SizeInKB(dataUrl);
+        // 1. Binary Search + Dimension Fallback (strictly <= maxBytes)
+        let workingCanvas = canvas;
+        let bestDataUrl = null;
+        let bestBytes = Infinity;
 
-          if (sizeKB <= maxKB) {
-            bestDataUrl = dataUrl;
-            bestSizeKB = sizeKB;
-            minQuality = midQuality;
-          } else {
-            maxQuality = midQuality;
+        for (let scaleStep = 0; scaleStep < 6; scaleStep++) {
+          let low = 0.08;
+          let high = 0.95;
+          let fitDataUrl = null;
+          let fitBytes = Infinity;
+
+          for (let i = 0; i < 9; i++) {
+            const mid = (low + high) / 2;
+            const candidate = workingCanvas.toDataURL("image/jpeg", mid);
+            const bytes = getBytes(candidate);
+
+            if (bytes <= maxBytes) {
+              fitDataUrl = candidate;
+              fitBytes = bytes;
+              low = mid;
+            } else {
+              high = mid;
+            }
           }
+
+          if (fitDataUrl) {
+            bestDataUrl = fitDataUrl;
+            bestBytes = fitBytes;
+            break;
+          }
+
+          // Agar lowest quality pe bhi > maxBytes hai, toh dimensions 0.85x scale karo
+          const nextCanvas = document.createElement("canvas");
+          nextCanvas.width = Math.max(120, Math.round(workingCanvas.width * 0.85));
+          nextCanvas.height = Math.max(120, Math.round(workingCanvas.height * 0.85));
+          const nextCtx = nextCanvas.getContext("2d");
+          nextCtx.imageSmoothingEnabled = true;
+          nextCtx.imageSmoothingQuality = "high";
+          nextCtx.fillStyle = "#FFFFFF";
+          nextCtx.fillRect(0, 0, nextCanvas.width, nextCanvas.height);
+          nextCtx.drawImage(workingCanvas, 0, 0, nextCanvas.width, nextCanvas.height);
+          workingCanvas = nextCanvas;
         }
 
-        // 2. Minimum KB Auto-Padding
-        if (bestSizeKB < minKB) {
+        if (!bestDataUrl) {
+          bestDataUrl = workingCanvas.toDataURL("image/jpeg", 0.08);
+          bestBytes = getBytes(bestDataUrl);
+        }
+
+        let bestSizeKB = Math.max(1, Math.floor(bestBytes / 1024));
+
+        // 2. Minimum KB Auto-Padding (cap se bahar na jaaye)
+        if (bestSizeKB < minKB && maxKB > minKB) {
           const targetKB = Math.min(
             maxKB - 1,
-            minKB + Math.max(2, Math.floor((maxKB - minKB) * 0.2))
+            minKB + Math.max(1, Math.floor((maxKB - minKB) * 0.2))
           );
-          const targetBytes = targetKB * 1024;
-          bestDataUrl = padJpegToTargetBytes(bestDataUrl, targetBytes);
-          bestSizeKB = getBase64SizeInKB(bestDataUrl);
+          const paddedUrl = padJpegToTargetBytes(bestDataUrl, targetKB * 1024);
+          const paddedBytes = getBytes(paddedUrl);
+          if (paddedBytes <= maxBytes) {
+            bestDataUrl = paddedUrl;
+            bestSizeKB = Math.max(1, Math.floor(paddedBytes / 1024));
+          }
         }
 
         resolve({
@@ -121,7 +163,7 @@ export async function processAndCompressImage(
 }
 
 /**
- * Adds valid safe JPEG comment marker padding to reach minimum required bytes
+- Adds valid safe JPEG comment marker padding to reach minimum required bytes
  */
 function padJpegToTargetBytes(jpegDataUrl, targetBytes) {
   try {
@@ -169,7 +211,7 @@ function padJpegToTargetBytes(jpegDataUrl, targetBytes) {
 }
 
 /**
- * Accurate Base64 payload size in KB calculation
+- Accurate Base64 payload size in KB calculation
  */
 export function getBase64SizeInKB(base64String) {
   if (!base64String || typeof base64String !== "string") return 0;

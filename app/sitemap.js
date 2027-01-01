@@ -1,7 +1,8 @@
 export const dynamic = 'force-static';
 import { PRESETS } from '@/config/presets';
+
 export default async function sitemap() {
-const baseUrl = "https://www.resizewala.in";
+  const baseUrl = 'https://www.resizewala.in';
   const currentDate = new Date();
 
   // 1. Static root page
@@ -14,12 +15,19 @@ const baseUrl = "https://www.resizewala.in";
     },
   ];
 
-  // 2. Dynamic 27 exam preset pages
-  const presetRoutes = PRESETS.map((preset) => ({
+  // 2. Dynamic preset pages (deduped by slug)
+  const seenSlugs = new Set();
+  const presetRoutes = PRESETS.filter((preset) => {
+    if (!preset?.slug || seenSlugs.has(preset.slug)) {
+      return false;
+    }
+    seenSlugs.add(preset.slug);
+    return true;
+  }).map((preset) => ({
     url: `${baseUrl}/${preset.slug}`,
     lastModified: currentDate,
     changeFrequency: 'weekly',
-    priority: 0.8,
+    priority: preset.category === 'Quick KB Tools' ? 0.9 : 0.8,
   }));
 
   return [...routes, ...presetRoutes];
